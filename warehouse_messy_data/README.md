@@ -8,12 +8,27 @@ Inventory data is rarely analysis-ready. This project takes a raw warehouse extr
 
 **Goal:** produce a clean dataset that can be used for reporting and future predictive modelling, while avoiding common cleaning mistakes (dropping rows, blind mean-filling).
 
+## Repository Structure
+
+```
+warehouse_messy_data/
+├── README.md
+├── data/
+│   ├── raw/
+│   │   └── warehouse_messy_data.csv            # raw data as received
+│   └── processed/
+│       └── warehouse_messy_data_cleaned.csv    # output of notebook 01
+└── notebooks/
+    ├── 01_data_cleaning.ipynb                  # cleaning steps
+    └── 02_missingness_analysis.ipynb           # should missing values be imputed?
+```
+
 ## Dataset
 
 | File | Description | Shape |
 |---|---|---|
-| `warehouse_messy_data.csv` | Raw data as received | 1,000 × 10 |
-| `warehouse_messy_data_cleaned.csv` | Cleaned data with missing-value flags | 1,000 × 14 |
+| `data/raw/warehouse_messy_data.csv` | Raw data as received | 1,000 × 10 |
+| `data/processed/warehouse_messy_data_cleaned.csv` | Cleaned data with missing-value flags | 1,000 × 14 |
 
 **Columns:** Product ID, Product Name, Category, Warehouse, Location, Quantity, Price, Supplier, Status, Last Restocked
 
@@ -23,61 +38,61 @@ Inventory data is rarely analysis-ready. This project takes a raw warehouse extr
 |---|---|
 | Numbers stored as text | `Quantity` contained the words "two hundred" in 160 rows instead of `200`, so the column was read as text |
 | Inconsistent casing | `Category` in UPPERCASE (`ELECTRONICS`), `Status` in Title Case (`In Stock`) |
+| Padded text | Every `Product Name` value carried leading/trailing spaces |
 | Missing `Quantity` | 158 rows (15.8%) |
 | Missing `Price` | 207 rows (20.7%) |
 | Missing `Last Restocked` | 200 rows (20.0%) |
 | Non-unique `Product ID` | Only 615 distinct IDs across 1,000 rows, so it cannot identify a record |
-| Padded text | `Product Name` values carry leading/trailing spaces |
 
-## Cleaning Steps
+## Cleaning Steps (`01_data_cleaning.ipynb`)
 
 1. **Converted `Quantity` to numeric**, mapping the text value "two hundred" to `200`. All valid values are now 50, 100, 150, 200 or 300.
-2. **Standardised casing** of `Category` and `Status` to lowercase.
+2. **Standardised casing** of `Category` and `Status` to lowercase and **stripped whitespace** from `Product Name`.
 3. **Added `Record ID`** (1–1000) as a unique row identifier, since `Product ID` repeats.
-4. **Added missing-value indicator flags** (`1` = value was missing, `0` = present):
-   - `Missed Quantity`
-   - `Missed Price`
-   - `Missed Last Restocked`
-5. **Kept all 1,000 rows.** Nothing was dropped, and no duplicate rows were found.
+4. **Added missing-value indicator flags** (`1` = value was missing, `0` = present): `Missed Quantity`, `Missed Price`, `Missed Last Restocked`.
+5. **Kept all 1,000 rows.** Nothing was dropped, and no fully duplicated rows were found.
 
-## Key Findings & Decisions
+## Missing Value Analysis (`02_missingness_analysis.ipynb`)
 
-I tested whether the missing `Price` and `Quantity` values could be predicted from the other columns, using 5-fold cross-validation with label encoding, one-hot encoding, random forest, gradient boosting and logistic regression.
+**1. Can other columns predict the missing values?** One-hot encoded categorical features, 5-fold stratified cross-validation, compared with a baseline that always predicts the most common value:
 
-- **The other columns carry almost no signal.** Every model scored at roughly chance level (about 0.25 accuracy for Price's 4 possible values, about 0.20 for Quantity's 5), no better than always guessing the most common value.
-- **Missingness looks random.** No variable explains where values are missing once multiple testing is accounted for.
-- **Mean-filling would be harmful.** It would shrink the standard deviation of Price by about 11% and Quantity by about 8%, and would create prices that do not exist (e.g. 28.09 when valid prices are 9.99, 19.99, 29.99 and 49.99).
+| Target | Baseline | Logistic regression | Random forest | Gradient boosting |
+|---|---|---|---|---|
+| Price (4 values) | 0.266 | 0.248 | 0.257 | 0.263 |
+| Quantity (5 values) | 0.210 | 0.207 | 0.196 | 0.192 |
+
+No model beats the baseline: the other columns carry no usable signal.
+
+**2. Is the missingness random?** Chi-square tests between each missing-value flag and every other column (22 tests). Two raw p-values are below 0.01, but none remains significant after Bonferroni correction (smallest adjusted p = 0.13). The missingness is consistent with being completely at random.
+
+**3. What would mean imputation do?** It would shrink the standard deviation of `Price` by 11.0% and `Quantity` by 8.2%, and would create values that do not exist (a price of 28.09 when the only valid prices are 9.99, 19.99, 29.99 and 49.99).
 
 **Decision:** the cleaned file keeps missing values as `NaN` and records them in the flag columns, so that the choice of imputation method stays explicit and reversible.
 
-## Repository Structure
+## How to Run
 
-```
-warehouse_messy_data/
-├── README.md
-├── warehouse_messy_data.csv           # raw data
-└── warehouse_messy_data_cleaned.csv   # cleaned data
+```bash
+pip install pandas numpy matplotlib scikit-learn scipy jupyter
+cd notebooks
+jupyter notebook
 ```
 
-## Quick Start
+Run `01_data_cleaning.ipynb` first (it writes the processed file), then `02_missingness_analysis.ipynb`.
 
 ```python
 import pandas as pd
 
-raw = pd.read_csv("warehouse_messy_data.csv")
-clean = pd.read_csv("warehouse_messy_data_cleaned.csv")
-
-print(raw.shape, clean.shape)            # (1000, 10) (1000, 14)
+clean = pd.read_csv("data/processed/warehouse_messy_data_cleaned.csv")
+print(clean.shape)  # (1000, 14)
 print(clean[["Missed Quantity", "Missed Price", "Missed Last Restocked"]].sum())
 ```
 
 ## Next Steps
 
 - **Impute `Price` and `Quantity`** by drawing from the observed distribution (preserves variance and valid values), ideally with multiple imputation and pooled estimates.
-- Strip whitespace from `Product Name`.
 - Parse `Last Restocked` (dd/mm/yyyy) into a proper datetime type.
 - Build a model with imputation fitted inside cross-validation folds only, to avoid data leakage.
 
 ## Tools
 
-Python · pandas 
+Python · pandas · NumPy · scikit-learn · SciPy · Matplotlib · Jupyter
